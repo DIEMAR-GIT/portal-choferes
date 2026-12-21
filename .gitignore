@@ -1,0 +1,3 @@
+# El repositorio es público: los Excel tienen nombres y PIN
+*.xlsx
+.DS_Store

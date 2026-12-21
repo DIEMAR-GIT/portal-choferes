@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121212">
+<title>Estaciones autorizadas - Expreso Diemar</title>
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../iconos/icono-180.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="vendor/MarkerCluster.css">
+<link rel="stylesheet" href="estilo.css">
+<style>
+  #app { height: 100dvh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+  header a, header button { min-width: 44px; min-height: 44px; display: grid; place-items: center; background: none; border: 0; color: var(--suave); text-decoration: none; }
+  header a { font-size: 28px; }
+  .quien { flex: 1; min-width: 0; }
+  .quien b, .quien span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .quien span { font-size: 13px; color: var(--suave); }
+  #aviso { background: #4a3410; padding: 8px 16px; font-size: 14px; }
+  #mapa { flex: 1 1 56%; min-height: 0; background: #aad3df; z-index: 0; }
+  .abajo { flex: 1 1 44%; min-height: 0; display: flex; flex-direction: column; }
+  .barra { display: flex; gap: 8px; padding: 10px 12px; }
+  .barra input { flex: 1; min-width: 0; min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--borde); background: var(--panel); color: var(--texto); }
+  .barra button { min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--borde); background: var(--panel); color: var(--texto); }
+  .barra button[aria-pressed=true] { border-color: var(--marca); }
+  #lista { list-style: none; margin: 0; padding: 0 12px calc(12px + env(safe-area-inset-bottom)); overflow-y: auto; }
+  #lista a { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-top: 1px solid var(--borde); text-decoration: none; }
+  #lista div { flex: 1; min-width: 0; }
+  #lista b, #lista span { display: block; }
+  #lista span { font-size: 14px; color: var(--suave); }
+  #lista .ir { color: #ff9a5c; font-weight: 700; text-align: right; white-space: nowrap; }
+  .vacio { padding: 20px 4px; color: var(--suave); }
+  .pin { width: 34px; height: 44px; }
+  .pin svg, .yo { display: block; }
+  .grupo { display: grid; place-items: center; border-radius: 50%; background: var(--marca); color: #fff; font-weight: 700; font-size: 15px; border: 3px solid #fff; box-shadow: 0 2px 6px #0006; }
+  .yo { border-radius: 50%; background: #007aff; border: 3px solid #fff; box-shadow: 0 0 0 5px #007aff44; }
+  .leaflet-tooltip { font-weight: 600; }
+  @media (min-width: 800px) {
+    #cuerpo { flex-direction: row-reverse !important; }
+    #mapa { flex: 1; } .abajo { flex: 0 0 380px; }
+  }
+  #cuerpo { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+</style>
+</head>
+<body>
+<form id="ingreso" class="ingreso" hidden>
+  <img src="../logo_diemar4.png" alt="Expreso Diemar">
+  <h1>Estaciones autorizadas</h1>
+  <label class="campo">Patente de tu unidad
+    <input id="patente" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false" required></label>
+  <label class="campo">PIN de 6 números
+    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password" title="6 números" required></label>
+  <button class="boton">Entrar</button>
+  <p id="error" class="mensaje" role="alert"></p>
+  <a class="volver" href="../">Volver al portal</a>
+</form>
+
+<main id="app" hidden>
+  <header>
+    <a href="../" aria-label="Volver al portal">‹</a>
+    <div class="quien"><b id="nombre"></b><span id="detalle"></span></div>
+    <button id="salir" type="button">Salir</button>
+  </header>
+  <div id="aviso" role="status" hidden></div>
+  <div id="cuerpo">
+    <div id="mapa" aria-label="Mapa de estaciones autorizadas"></div>
+    <section class="abajo">
+      <div class="barra">
+        <input id="buscar" type="search" placeholder="Buscar ciudad o estación" aria-label="Buscar ciudad o estación">
+        <button id="cerca" type="button" aria-pressed="false">Cerca mío</button>
+      </div>
+      <ul id="lista"></ul>
+    </section>
+  </div>
+</main>
+
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/leaflet.markercluster.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ARGENTINA = [[-55.2, -73.6], [-21.7, -53.6]];
+const GUARDADO = 'estaciones-chofer';
+let mapa, capa, yo, posicion = null, datos = null;
+
+const leer = () => { try { return JSON.parse(localStorage.getItem(GUARDADO)); } catch { return null; } };
+const guardar = d => { try { localStorage.setItem(GUARDADO, JSON.stringify(d)); } catch {} };
+const llano = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// Abre Google Maps con el viaje a la ubicación exacta de la estación
+const ruta = e => `https://www.google.com/maps/dir/?api=1&destination=${e.lat},${e.lon}&travelmode=driving&dir_action=navigate`;
+const km = e => {
+  const r = Math.PI / 180, a = Math.sin((e.lat - posicion[0]) * r / 2) ** 2 +
+    Math.cos(e.lat * r) * Math.cos(posicion[0] * r) * Math.sin((e.lon - posicion[1]) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(a));
+};
+function nodo(tag, texto, clase) {
+  const n = document.createElement(tag);
+  if (texto) n.textContent = texto;
+  if (clase) n.className = clase;
+  return n;
+}
+
+function crearMapa() {
+  mapa = L.map('mapa', { zoomControl: false, minZoom: 3, zoomSnap: 0.25 }).fitBounds(ARGENTINA);
+  mapa.attributionControl.setPrefix('Leaflet');
+  L.control.zoom({ position: 'bottomright' }).addTo(mapa);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  }).addTo(mapa);
+  capa = L.markerClusterGroup({
+    showCoverageOnHover: false, maxClusterRadius: z => z < 6 ? 26 : 45,
+    iconCreateFunction: c => L.divIcon({ html: c.getChildCount(), className: 'grupo', iconSize: [36, 36] }),
+  }).addTo(mapa);
+}
+
+const icono = L.divIcon({
+  className: 'pin', iconSize: [34, 44], iconAnchor: [17, 43],
+  html: '<svg viewBox="0 0 34 44" width="34" height="44"><path d="M17 43C17 43 32 26 32 16A15 15 0 1 0 2 16C2 26 17 43 17 43Z" fill="#d96525" stroke="#fff" stroke-width="2"/><path d="M11 23V11a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v12zM20 14h1.5a1.5 1.5 0 0 1 1.5 1.5V19a1 1 0 0 0 2 0v-6l-2-2" fill="none" stroke="#fff" stroke-width="1.8"/><path d="M13 12h5v3h-5z" fill="#fff"/></svg>',
+});
+
+function pintarMapa() {
+  capa.clearLayers();
+  capa.addLayers(datos.estaciones.map(e => {
+    const t = nodo('div', `${e.nombre} · Tocá para ir`);
+    return L.marker([e.lat, e.lon], { icon: icono, alt: `Ir a ${e.nombre}`, title: e.nombre })
+      .bindTooltip(t, { direction: 'top', offset: [0, -40] })
+      .on('click', () => { if (!window.open(ruta(e), '_blank')) location.href = ruta(e); });
+  }));
+}
+
+function pintarLista() {
+  const q = llano($('buscar').value.trim());
+  let l = datos.estaciones.filter(e => llano([e.nombre, e.ciudad, e.provincia, e.direccion].join(' ')).includes(q));
+  if (posicion) l = l.map(e => ({ ...e, km: km(e) })).sort((a, b) => a.km - b.km);
+  $('lista').replaceChildren(...l.map(e => {
+    const li = nodo('li'), a = nodo('a'), d = nodo('div'), ir = nodo('div', 'Ir ›', 'ir');
+    a.href = ruta(e); a.target = '_blank'; a.rel = 'noopener';
+    d.append(nodo('b', e.nombre), nodo('span', e.direccion), nodo('span', [e.ciudad, e.provincia].filter(Boolean).join(', ')));
+    ir.style.flex = 'none';
+    if (posicion) ir.append(nodo('span', `${e.km < 10 ? e.km.toFixed(1).replace('.', ',') : Math.round(e.km)} km`));
+    a.append(d, ir); li.append(a);
+    return li;
+  }));
+  if (!l.length) $('lista').append(nodo('li', datos.estaciones.length
+    ? 'Ninguna estación coincide con la búsqueda.'
+    : 'Todavía no tenés estaciones autorizadas. Consultá con la oficina.', 'vacio'));
+}
+
+function avisar(t) { $('aviso').textContent = t || ''; $('aviso').hidden = !t; if (mapa) mapa.invalidateSize(); }
+
+function mostrar(d) {
+  datos = d;
+  $('ingreso').hidden = true; $('app').hidden = false;
+  const n = d.estaciones.length;
+  $('nombre').textContent = d.chofer;
+  $('detalle').textContent = `${d.patente} · ${n} ${n === 1 ? 'estación autorizada' : 'estaciones autorizadas'}`;
+  if (!mapa) crearMapa();
+  mapa.invalidateSize();
+  pintarMapa(); pintarLista();
+}
+
+function pedirIngreso(mensaje) {
+  localStorage.removeItem(GUARDADO);
+  datos = null;
+  $('app').hidden = true; $('ingreso').hidden = false;
+  $('error').textContent = mensaje || '';
+}
+
+async function actualizar(token) {
+  const previo = leer();
+  try {
+    const d = await api('est_mias', { p_token: token });
+    if (d.error) return pedirIngreso('Volvé a ingresar con tu patente y PIN.');
+    const nuevo = { ...d, token, fecha: Date.now() };
+    guardar(nuevo);
+    avisar('');
+    if (!datos || JSON.stringify([d.chofer, d.patente, d.estaciones]) !== JSON.stringify([datos.chofer, datos.patente, datos.estaciones])) mostrar(nuevo);
+  } catch (e) {
+    if (!previo?.estaciones) throw e;
+    avisar(`Sin conexión. Ves las estaciones al ${new Date(previo.fecha).toLocaleDateString('es-AR')}.`);
+  }
+}
+
+$('ingreso').onsubmit = async ev => {
+  ev.preventDefault();
+  const b = ev.target.querySelector('button');
+  b.disabled = true; $('error').textContent = '';
+  try {
+    const r = await api('est_login', { p_patente: $('patente').value, p_pin: $('pin').value });
+    if (r.error) $('error').textContent = r.error;
+    else { $('pin').value = ''; await actualizar(r.token); }
+  } catch (e) {
+    $('error').textContent = e instanceof TypeError ? 'No hay conexión. Revisá la señal y probá de nuevo.' : e.message;
+  }
+  b.disabled = false;
+};
+
+$('salir').onclick = () => {
+  const t = leer()?.token;
+  if (t) api('est_salir', { p_token: t }).catch(() => {});
+  pedirIngreso();
+};
+$('buscar').oninput = pintarLista;
+$('cerca').onclick = () => {
+  if (!navigator.geolocation) return avisar('Este teléfono no permite ver tu ubicación.');
+  $('cerca').textContent = 'Buscando…';
+  navigator.geolocation.getCurrentPosition(p => {
+    posicion = [p.coords.latitude, p.coords.longitude];
+    $('cerca').textContent = 'Cerca mío'; $('cerca').setAttribute('aria-pressed', 'true');
+    if (!datos) return;
+    avisar('');
+    if (yo) yo.remove();
+    yo = L.marker(posicion, { icon: L.divIcon({ className: 'yo', iconSize: [20, 20] }), interactive: false }).addTo(mapa);
+    pintarLista();
+    $('lista').scrollTop = 0;
+    const cercanas = [...datos.estaciones].sort((a, b) => km(a) - km(b)).slice(0, 5).map(e => [e.lat, e.lon]);
+    mapa.fitBounds([posicion, ...cercanas], { padding: [40, 40], maxZoom: 14 });
+  }, () => {
+    $('cerca').textContent = 'Cerca mío';
+    avisar('No pudimos ver tu ubicación. Activala en los permisos del teléfono.');
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+};
+
+const previo = leer();
+if (previo?.token && previo.estaciones) { mostrar(previo); actualizar(previo.token); } else pedirIngreso();
+window.addEventListener('online', () => { const t = leer()?.token; if (t) actualizar(t); });
+document.addEventListener('visibilitychange', () => {
+  const g = leer();
+  if (!document.hidden && g?.token && Date.now() - g.fecha > 600000) actualizar(g.token);
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js');
+</script>
+</body>
+</html>

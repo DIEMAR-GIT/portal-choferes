@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Portal Choferes - Expreso Diemar</title>
+    <meta name="theme-color" content="#121212">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="iconos/icono-180.png">
     <style>
         :root {
             --bg-color: #121212;
@@ -88,6 +91,10 @@
             background-color: var(--primary);
             border: 1px solid rgba(255,255,255,0.2);
         }
+        .btn-estaciones {
+            background-color: #d96525;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
         .btn-falla {
             background-color: rgba(255, 59, 48, 0.15);
             border: 2px solid var(--danger);
@@ -113,11 +120,17 @@
             <a href="https://carga-combustible.vercel.app" class="btn btn-ticket">
                 ⛽ Cargar Ticket
             </a>
+            <a href="estaciones/" class="btn btn-estaciones">
+                📍 Estaciones Autorizadas
+            </a>
             <a href="https://app.titanfleetmanagement.com/choferes/" class="btn btn-falla">
                 🛠️ Reportar Falla
             </a>
         </div>
         <div class="footer">GESTIÓN DE FLOTA • EXPRESO DIEMAR</div>
     </div>
+    <script>
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+    </script>
 </body>
 </html>

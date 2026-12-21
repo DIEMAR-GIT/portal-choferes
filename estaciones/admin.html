@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Administrar estaciones - Expreso Diemar</title>
+<link rel="stylesheet" href="estilo.css">
+<style>
+  #panel { max-width: 760px; margin: 0 auto; padding: 32px 20px; }
+  .cabeza { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .cabeza h1 { font-size: 24px; margin: 0; }
+  .cabeza button { background: none; border: 0; color: var(--suave); min-height: 44px; }
+  section { border-top: 1px solid var(--borde); padding: 24px 0; margin-top: 16px; }
+  h2 { font-size: 18px; margin: 0 0 6px; }
+  p { color: var(--suave); margin: 0 0 16px; }
+  #revision:not(:empty) { margin-top: 24px; }
+  .errores { color: var(--error); padding-left: 20px; }
+  .avisos { color: #ffc46b; }
+  .tabla { max-height: 420px; overflow: auto; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--borde); }
+  th { position: sticky; top: 0; background: var(--fondo); color: var(--suave); font-size: 14px; }
+  td:last-child, th:last-child { text-align: right; padding-right: 8px; font-variant-numeric: tabular-nums; }
+  .cero { color: #ffc46b; }
+  #estado { min-height: 24px; }
+  #estado.ok { color: var(--ok); } #estado.mal { color: var(--error); }
+</style>
+</head>
+<body>
+<form id="ingreso" class="ingreso">
+  <img src="../logo_diemar4.png" alt="Expreso Diemar">
+  <h1>Administrar estaciones</h1>
+  <input type="text" name="usuario" value="administrador" autocomplete="username" hidden>
+  <label class="campo">Clave de administrador<input id="clave" type="password" autocomplete="current-password" required></label>
+  <button class="boton">Entrar</button>
+  <p id="error" class="mensaje" role="alert"></p>
+</form>
+<main id="panel" hidden>
+  <div class="cabeza"><h1>Administrar estaciones</h1><button id="salir" type="button">Salir</button></div>
+  <section>
+    <h2>1. Descargar el Excel</h2>
+    <p>Trae lo que hoy está cargado. Los PIN salen vacíos: si no escribís uno nuevo, cada chofer sigue con el suyo.</p>
+    <button id="bajar" class="boton sec" type="button">Descargar Excel actual</button>
+  </section>
+  <section>
+    <h2>2. Subir el Excel modificado</h2>
+    <p>Primero se revisa y te muestra cómo queda. No cambia nada hasta que confirmes.</p>
+    <input id="archivo" type="file" accept=".xlsx" hidden>
+    <button id="elegir" class="boton" type="button">Elegir Excel</button>
+    <div id="revision"></div>
+  </section>
+  <p id="estado" role="status"></p>
+</main>
+<script src="vendor/exceljs.min.js"></script>
+<script src="config.js"></script>
+<script src="excel.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let token = null;
+const nodo = (tag, texto, clase) => { const n = document.createElement(tag); if (texto != null) n.textContent = texto; if (clase) n.className = clase; return n; };
+const estado = (t, c) => { $('estado').textContent = t; $('estado').className = c || ''; };
+const explicar = e => e instanceof TypeError ? 'No hay conexión con el servidor. Probá de nuevo.' : e.message;
+
+function salir(mensaje) {
+  token = null;
+  $('panel').hidden = true; $('ingreso').hidden = false;
+  $('revision').replaceChildren(); estado('');
+  $('error').textContent = mensaje || '';
+}
+async function pedir(funcion, datos) {
+  const r = await api(funcion, { p_token: token, ...datos });
+  if (r.error === 'sesion') { salir('La sesión venció. Volvé a ingresar.'); return null; }
+  if (r.error) throw new Error(r.error);
+  return r;
+}
+
+$('ingreso').onsubmit = async ev => {
+  ev.preventDefault();
+  $('error').textContent = '';
+  try {
+    const r = await api('est_admin_login', { p_clave: $('clave').value });
+    if (r.error) return void ($('error').textContent = r.error);
+    token = r.token; $('clave').value = '';
+    $('ingreso').hidden = true; $('panel').hidden = false;
+  } catch (e) { $('error').textContent = explicar(e); }
+};
+$('salir').onclick = () => { api('est_salir', { p_token: token }).catch(() => {}); salir(); };
+
+$('bajar').onclick = async () => {
+  estado('Armando el Excel…');
+  try {
+    const d = await pedir('est_admin_exportar');
+    if (!d) return;
+    const buf = await Planilla.armar(ExcelJS, d).xlsx.writeBuffer();
+    const a = nodo('a');
+    a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `estaciones-por-chofer-${new Date().toLocaleDateString('sv')}.xlsx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    estado('Excel descargado.', 'ok');
+  } catch (e) { estado(explicar(e), 'mal'); }
+};
+
+$('elegir').onclick = () => $('archivo').click();
+$('archivo').onchange = async () => {
+  const f = $('archivo').files[0];
+  if (!f) return;
+  $('archivo').value = '';
+  const caja = $('revision');
+  caja.replaceChildren(); estado('Revisando…');
+  let r;
+  try {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await f.arrayBuffer());
+    r = Planilla.leer(wb);
+  } catch { return estado('No se pudo abrir el archivo. Tiene que ser un Excel .xlsx.', 'mal'); }
+  estado('');
+  if (r.errores.length) {
+    caja.append(nodo('h2', `Hay que corregir ${r.errores.length === 1 ? '1 cosa' : r.errores.length + ' cosas'} en el Excel`));
+    const ul = nodo('ul', null, 'errores');
+    r.errores.slice(0, 50).forEach(e => ul.append(nodo('li', e)));
+    caja.append(ul);
+    return;
+  }
+  let quitados = [];
+  try {
+    const actual = await pedir('est_admin_exportar');
+    if (!actual) return;
+    const quedan = new Set(r.resumen.map(x => x.nombre));
+    quitados = actual.choferes.filter(c => !quedan.has(c.nombre)).map(c => c.nombre);
+  } catch (e) { return estado(explicar(e), 'mal'); }
+  caja.append(nodo('h2', `${f.name}: ${r.resumen.length} choferes, ${r.datos.estaciones.length} estaciones`));
+  r.avisos.forEach(a => caja.append(nodo('p', a, 'avisos')));
+  if (quitados.length) caja.append(nodo('p', `Se eliminan porque no están en el Excel: ${quitados.join(', ')}.`, 'errores'));
+  const t = nodo('table'), cab = nodo('tr');
+  ['Chofer', 'Patente', 'PIN', 'Estaciones'].forEach(x => cab.append(nodo('th', x)));
+  t.append(cab);
+  r.resumen.forEach(x => {
+    const tr = nodo('tr');
+    tr.append(nodo('td', x.nombre + (x.activo ? '' : ' (inactivo)')), nodo('td', x.patente), nodo('td', x.pinNuevo ? 'Del Excel' : 'Sin cambios'), nodo('td', x.cantidad, x.cantidad ? '' : 'cero'));
+    t.append(tr);
+  });
+  const marco = nodo('div', null, 'tabla'); marco.append(t);
+  const b = nodo('button', 'Confirmar y actualizar la app', 'boton');
+  b.onclick = async () => {
+    b.disabled = true; estado('Guardando…');
+    try {
+      if (!await pedir('est_admin_importar', { p_datos: r.datos })) return;
+      caja.replaceChildren();
+      estado('Listo. Los choferes ya ven los cambios.', 'ok');
+    } catch (e) { b.disabled = false; estado(explicar(e), 'mal'); }
+  };
+  caja.append(marco, b);
+};
+</script>
+</body>
+</html>
