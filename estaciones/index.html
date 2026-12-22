@@ -171,7 +171,7 @@ function pedirIngreso(mensaje) {
 async function actualizar(token) {
   const previo = leer();
   try {
-    const d = await api('est_mias', { p_token: token });
+    const d = await api('mias', { token });
     if (d.error) return pedirIngreso('Volvé a ingresar con tu patente y PIN.');
     const nuevo = { ...d, token, fecha: Date.now() };
     guardar(nuevo);
@@ -186,22 +186,18 @@ async function actualizar(token) {
 $('ingreso').onsubmit = async ev => {
   ev.preventDefault();
   const b = ev.target.querySelector('button');
-  b.disabled = true; $('error').textContent = '';
+  b.disabled = true; b.textContent = 'Entrando…'; $('error').textContent = '';
   try {
-    const r = await api('est_login', { p_patente: $('patente').value, p_pin: $('pin').value });
+    const r = await api('login', { patente: $('patente').value, pin: $('pin').value });
     if (r.error) $('error').textContent = r.error;
     else { $('pin').value = ''; await actualizar(r.token); }
   } catch (e) {
     $('error').textContent = e instanceof TypeError ? 'No hay conexión. Revisá la señal y probá de nuevo.' : e.message;
   }
-  b.disabled = false;
+  b.disabled = false; b.textContent = 'Entrar';
 };
 
-$('salir').onclick = () => {
-  const t = leer()?.token;
-  if (t) api('est_salir', { p_token: t }).catch(() => {});
-  pedirIngreso();
-};
+$('salir').onclick = () => pedirIngreso();
 $('buscar').oninput = pintarLista;
 $('cerca').onclick = () => {
   if (!navigator.geolocation) return avisar('Este teléfono no permite ver tu ubicación.');

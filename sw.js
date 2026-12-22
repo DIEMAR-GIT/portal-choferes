@@ -1,6 +1,6 @@
 // Guarda la app en el teléfono para que abra sin señal.
 // Siempre busca primero la versión nueva; lo guardado se usa solo si no hay conexión.
-const CACHE = 'portal-v1';
+const CACHE = 'portal-v2';
 const ARCHIVOS = ['./', 'logo_diemar4.png', 'manifest.webmanifest', 'iconos/icono-192.png',
   'estaciones/', 'estaciones/estilo.css', 'estaciones/config.js',
   'estaciones/vendor/leaflet.js', 'estaciones/vendor/leaflet.css',
